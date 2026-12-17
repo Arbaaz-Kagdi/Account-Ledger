@@ -20,7 +20,7 @@ A full-stack account ledger application built with **React** (frontend), **Node.
 
 1. Install dependencies (from the repo root):
    ```bash
-   npm install
+   npm run install:all
    ```
 2. Start both backend (`http://localhost:3001`) and frontend (`http://localhost:5173`):
    ```bash

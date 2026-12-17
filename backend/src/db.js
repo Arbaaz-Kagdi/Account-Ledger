@@ -1,7 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { createClient } from '@libsql/client';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SCHEMA_SQL = fs.readFileSync(path.join(__dirname, 'schema.sql'), 'utf8');
@@ -55,6 +54,10 @@ function resolveDbConfig(dbPathArg) {
  */
 export async function initDb(dbPath) {
   const config = resolveDbConfig(dbPath);
+  const { createClient } =
+    config.storageMode === 'turso'
+      ? await import('@libsql/client/web')
+      : await import('@libsql/client');
   const client = createClient({
     url: config.url,
     ...(config.authToken ? { authToken: config.authToken } : {}),

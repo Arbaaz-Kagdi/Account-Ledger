@@ -6,11 +6,8 @@
   "engines": {
     "node": "24.x"
   },
-  "workspaces": [
-    "backend",
-    "frontend"
-  ],
   "scripts": {
+    "install:all": "npm --prefix backend install && npm --prefix frontend install",
     "test": "npm --prefix backend test",
     "build": "npm --prefix frontend run build",
     "start:backend": "npm --prefix backend start",
