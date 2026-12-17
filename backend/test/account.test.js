@@ -165,13 +165,13 @@ describe('Express API Endpoints', () => {
   });
 });
 
-describe('Vercel Serverless Handler', () => {
-  it('handles HTTP requests via api/index.js without calling app.listen()', async () => {
+describe('Vercel Express Service Entrypoint', () => {
+  it('handles HTTP requests via backend/src/index.js without calling app.listen()', async () => {
     const prevDbPath = process.env.DB_PATH;
     process.env.DB_PATH = ':memory:';
-    const { default: handler } = await import('../../api/index.js');
+    const { default: app } = await import('../src/index.js');
 
-    const server = http.createServer(handler);
+    const server = http.createServer(app);
     await new Promise((resolve) => server.listen(0, resolve));
     const { port } = server.address();
     const baseUrl = `http://127.0.0.1:${port}`;
