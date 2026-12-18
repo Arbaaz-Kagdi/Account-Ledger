@@ -111,7 +111,7 @@ function AuthModal({ onAuthenticated }) {
             <input
               id="auth-user-id"
               type="text"
-              placeholder="e.g. arbaaz_01"
+              placeholder="Enter User ID"
               autoComplete="username"
               value={userId}
               onChange={(e) => setUserId(e.target.value)}
@@ -125,7 +125,7 @@ function AuthModal({ onAuthenticated }) {
             <input
               id="auth-password"
               type="password"
-              placeholder="At least 4 characters"
+              placeholder={mode === 'register' ? 'At least 4 characters' : 'Enter password'}
               autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
