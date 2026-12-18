@@ -48,6 +48,7 @@ function mapAccount(row) {
   const balanceCents = Number(row.balance_cents);
   return {
     id: Number(row.id),
+    userId: Number(row.user_pk),
     name: String(row.name),
     balanceCents,
     balance: formatCents(balanceCents),
@@ -71,10 +72,10 @@ function mapTransaction(row) {
   };
 }
 
-function parseAccountId(rawId) {
+function parsePositiveId(rawId, label = 'id') {
   const id = Number(rawId);
   if (!Number.isInteger(id) || id <= 0) {
-    throw new AppError('Invalid account id.', 400);
+    throw new AppError(`Invalid ${label}.`, 400);
   }
   return id;
 }
@@ -97,14 +98,17 @@ async function runInTransaction(db, fn) {
 }
 
 export function createAccountService(db) {
-  async function listAccounts() {
-    const res = await db.execute(
-      'SELECT id, name, balance_cents, created_at FROM accounts ORDER BY id ASC'
-    );
+  async function listAccounts(rawUserPk) {
+    const userPk = parsePositiveId(rawUserPk, 'user id');
+    const res = await db.execute({
+      sql: 'SELECT id, user_pk, name, balance_cents, created_at FROM accounts WHERE user_pk = ? ORDER BY id ASC',
+      args: [userPk],
+    });
     return res.rows.map(mapAccount);
   }
 
-  async function createAccount(rawName) {
+  async function createAccount(rawUserPk, rawName) {
+    const userPk = parsePositiveId(rawUserPk, 'user id');
     const name = typeof rawName === 'string' ? rawName.trim() : '';
     if (!name) {
       throw new AppError('Account name is required.', 400);
@@ -113,17 +117,18 @@ export function createAccountService(db) {
       throw new AppError('Account name must be 80 characters or fewer.', 400);
     }
     const res = await db.execute({
-      sql: 'INSERT INTO accounts (name, balance_cents) VALUES (?, 0) RETURNING id, name, balance_cents, created_at',
-      args: [name],
+      sql: 'INSERT INTO accounts (user_pk, name, balance_cents) VALUES (?, ?, 0) RETURNING id, user_pk, name, balance_cents, created_at',
+      args: [userPk, name],
     });
     return mapAccount(res.rows[0]);
   }
 
-  async function getAccount(rawId) {
-    const id = parseAccountId(rawId);
+  async function getAccount(rawUserPk, rawAccountId) {
+    const userPk = parsePositiveId(rawUserPk, 'user id');
+    const accountId = parsePositiveId(rawAccountId, 'account id');
     const res = await db.execute({
-      sql: 'SELECT id, name, balance_cents, created_at FROM accounts WHERE id = ?',
-      args: [id],
+      sql: 'SELECT id, user_pk, name, balance_cents, created_at FROM accounts WHERE id = ? AND user_pk = ?',
+      args: [accountId, userPk],
     });
     if (res.rows.length === 0) {
       throw new AppError('Account not found.', 404);
@@ -131,11 +136,12 @@ export function createAccountService(db) {
     return mapAccount(res.rows[0]);
   }
 
-  async function getTransactions(rawId) {
-    const id = parseAccountId(rawId);
+  async function getTransactions(rawUserPk, rawAccountId) {
+    const userPk = parsePositiveId(rawUserPk, 'user id');
+    const accountId = parsePositiveId(rawAccountId, 'account id');
     const accRes = await db.execute({
-      sql: 'SELECT id FROM accounts WHERE id = ?',
-      args: [id],
+      sql: 'SELECT id FROM accounts WHERE id = ? AND user_pk = ?',
+      args: [accountId, userPk],
     });
     if (accRes.rows.length === 0) {
       throw new AppError('Account not found.', 404);
@@ -145,20 +151,21 @@ export function createAccountService(db) {
             FROM transactions
             WHERE account_id = ?
             ORDER BY id DESC`,
-      args: [id],
+      args: [accountId],
     });
     return txRes.rows.map(mapTransaction);
   }
 
-  async function applyTransaction(rawId, type, rawAmount, rawDescription = '') {
-    const id = parseAccountId(rawId);
+  async function applyTransaction(rawUserPk, rawAccountId, type, rawAmount, rawDescription = '') {
+    const userPk = parsePositiveId(rawUserPk, 'user id');
+    const accountId = parsePositiveId(rawAccountId, 'account id');
     const amountCents = parseAmountToCents(rawAmount);
     const description = typeof rawDescription === 'string' ? rawDescription.trim().slice(0, 200) : '';
 
     return runInTransaction(db, async (tx) => {
       const existingRes = await tx.execute({
-        sql: 'SELECT id FROM accounts WHERE id = ?',
-        args: [id],
+        sql: 'SELECT id FROM accounts WHERE id = ? AND user_pk = ?',
+        args: [accountId, userPk],
       });
       if (existingRes.rows.length === 0) {
         throw new AppError('Account not found.', 404);
@@ -167,12 +174,12 @@ export function createAccountService(db) {
       const updateRes =
         type === 'credit'
           ? await tx.execute({
-              sql: 'UPDATE accounts SET balance_cents = balance_cents + ? WHERE id = ? RETURNING id, name, balance_cents, created_at',
-              args: [amountCents, id],
+              sql: 'UPDATE accounts SET balance_cents = balance_cents + ? WHERE id = ? AND user_pk = ? RETURNING id, user_pk, name, balance_cents, created_at',
+              args: [amountCents, accountId, userPk],
             })
           : await tx.execute({
-              sql: 'UPDATE accounts SET balance_cents = balance_cents - ? WHERE id = ? AND balance_cents >= ? RETURNING id, name, balance_cents, created_at',
-              args: [amountCents, id, amountCents],
+              sql: 'UPDATE accounts SET balance_cents = balance_cents - ? WHERE id = ? AND user_pk = ? AND balance_cents >= ? RETURNING id, user_pk, name, balance_cents, created_at',
+              args: [amountCents, accountId, userPk, amountCents],
             });
 
       if (updateRes.rows.length === 0) {
@@ -184,7 +191,7 @@ export function createAccountService(db) {
         sql: `INSERT INTO transactions (account_id, type, amount_cents, balance_after_cents, description)
               VALUES (?, ?, ?, ?, ?)
               RETURNING id, account_id, type, amount_cents, balance_after_cents, description, created_at`,
-        args: [id, type, amountCents, Number(updatedRow.balance_cents), description],
+        args: [accountId, type, amountCents, Number(updatedRow.balance_cents), description],
       });
 
       return {
@@ -194,12 +201,41 @@ export function createAccountService(db) {
     });
   }
 
-  function creditAccount(rawId, rawAmount, rawDescription = '') {
-    return applyTransaction(rawId, 'credit', rawAmount, rawDescription);
+  function creditAccount(rawUserPk, rawAccountId, rawAmount, rawDescription = '') {
+    return applyTransaction(rawUserPk, rawAccountId, 'credit', rawAmount, rawDescription);
   }
 
-  function debitAccount(rawId, rawAmount, rawDescription = '') {
-    return applyTransaction(rawId, 'debit', rawAmount, rawDescription);
+  function debitAccount(rawUserPk, rawAccountId, rawAmount, rawDescription = '') {
+    return applyTransaction(rawUserPk, rawAccountId, 'debit', rawAmount, rawDescription);
+  }
+
+  async function deleteAccount(rawUserPk, rawAccountId) {
+    const userPk = parsePositiveId(rawUserPk, 'user id');
+    const accountId = parsePositiveId(rawAccountId, 'account id');
+
+    return runInTransaction(db, async (tx) => {
+      const existingRes = await tx.execute({
+        sql: 'SELECT id, name FROM accounts WHERE id = ? AND user_pk = ?',
+        args: [accountId, userPk],
+      });
+      if (existingRes.rows.length === 0) {
+        throw new AppError('Account not found.', 404);
+      }
+
+      await tx.execute({
+        sql: 'DELETE FROM transactions WHERE account_id = ?',
+        args: [accountId],
+      });
+      await tx.execute({
+        sql: 'DELETE FROM accounts WHERE id = ? AND user_pk = ?',
+        args: [accountId, userPk],
+      });
+
+      return {
+        deletedAccountId: accountId,
+        name: String(existingRes.rows[0].name),
+      };
+    });
   }
 
   return {
@@ -209,5 +245,6 @@ export function createAccountService(db) {
     getTransactions,
     creditAccount,
     debitAccount,
+    deleteAccount,
   };
 }

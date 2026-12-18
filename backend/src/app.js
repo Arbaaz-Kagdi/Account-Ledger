@@ -4,16 +4,35 @@ import { fileURLToPath } from 'node:url';
 import express from 'express';
 import cors from 'cors';
 import { AppError, createAccountService } from './accountService.js';
+import { createAuthService } from './authService.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const FRONTEND_DIST = path.resolve(__dirname, '../../frontend/dist');
 
+function extractBearerToken(req) {
+  const header = req.headers.authorization || '';
+  const match = /^Bearer\s+(.+)$/i.exec(header);
+  return match ? match[1].trim() : '';
+}
+
 export function createApp(db) {
   const app = express();
   const service = createAccountService(db);
+  const auth = createAuthService(db);
 
   app.use(cors());
   app.use(express.json());
+
+  async function requireAuth(req, _res, next) {
+    const token = extractBearerToken(req);
+    const user = await auth.authenticate(token);
+    if (!user) {
+      throw new AppError('Authentication required.', 401);
+    }
+    req.user = user;
+    req.authToken = token;
+    next();
+  }
 
   app.get('/api/health', (_req, res) => {
     res.json({
@@ -22,36 +41,67 @@ export function createApp(db) {
     });
   });
 
-  app.get('/api/accounts', async (_req, res) => {
-    const accounts = await service.listAccounts();
+  app.post('/api/auth/register', async (req, res) => {
+    const { userId, password } = req.body ?? {};
+    const result = await auth.register(userId, password);
+    res.status(201).json(result);
+  });
+
+  app.post('/api/auth/login', async (req, res) => {
+    const { userId, password } = req.body ?? {};
+    const result = await auth.login(userId, password);
+    res.json(result);
+  });
+
+  app.get('/api/auth/me', requireAuth, (req, res) => {
+    res.json({ user: req.user });
+  });
+
+  app.post('/api/auth/logout', requireAuth, async (req, res) => {
+    await auth.logout(req.authToken);
+    res.json({ ok: true });
+  });
+
+  app.delete('/api/auth/me', requireAuth, async (req, res) => {
+    await auth.deleteUser(req.user.id, req.body?.password);
+    res.json({ ok: true });
+  });
+
+  app.get('/api/accounts', requireAuth, async (req, res) => {
+    const accounts = await service.listAccounts(req.user.id);
     res.json({ accounts });
   });
 
-  app.post('/api/accounts', async (req, res) => {
-    const account = await service.createAccount(req.body?.name);
+  app.post('/api/accounts', requireAuth, async (req, res) => {
+    const account = await service.createAccount(req.user.id, req.body?.name);
     res.status(201).json({ account });
   });
 
-  app.get('/api/accounts/:id', async (req, res) => {
-    const account = await service.getAccount(req.params.id);
+  app.get('/api/accounts/:id', requireAuth, async (req, res) => {
+    const account = await service.getAccount(req.user.id, req.params.id);
     res.json({ account });
   });
 
-  app.get('/api/accounts/:id/transactions', async (req, res) => {
-    const transactions = await service.getTransactions(req.params.id);
+  app.get('/api/accounts/:id/transactions', requireAuth, async (req, res) => {
+    const transactions = await service.getTransactions(req.user.id, req.params.id);
     res.json({ transactions });
   });
 
-  app.post('/api/accounts/:id/credit', async (req, res) => {
+  app.post('/api/accounts/:id/credit', requireAuth, async (req, res) => {
     const { amount, description } = req.body ?? {};
-    const result = await service.creditAccount(req.params.id, amount, description);
+    const result = await service.creditAccount(req.user.id, req.params.id, amount, description);
     res.status(201).json(result);
   });
 
-  app.post('/api/accounts/:id/debit', async (req, res) => {
+  app.post('/api/accounts/:id/debit', requireAuth, async (req, res) => {
     const { amount, description } = req.body ?? {};
-    const result = await service.debitAccount(req.params.id, amount, description);
+    const result = await service.debitAccount(req.user.id, req.params.id, amount, description);
     res.status(201).json(result);
+  });
+
+  app.delete('/api/accounts/:id', requireAuth, async (req, res) => {
+    const result = await service.deleteAccount(req.user.id, req.params.id);
+    res.json(result);
   });
 
   if (!process.env.VERCEL && fs.existsSync(FRONTEND_DIST)) {

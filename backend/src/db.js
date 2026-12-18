@@ -26,7 +26,13 @@ function resolveDbConfig(dbPathArg) {
     };
   }
 
-  if (target && (target.startsWith('libsql://') || target.startsWith('https://') || target.startsWith('http://') || target.startsWith('file:'))) {
+  if (
+    target &&
+    (target.startsWith('libsql://') ||
+      target.startsWith('https://') ||
+      target.startsWith('http://') ||
+      target.startsWith('file:'))
+  ) {
     return {
       url: target,
       authToken,
@@ -49,7 +55,23 @@ function resolveDbConfig(dbPathArg) {
 }
 
 /**
- * Initialize SQLite/libSQL database, apply schema.sql, and seed a default account if empty.
+ * Ensure older databases (e.g. an already-deployed Turso DB) get the user_pk column on accounts.
+ */
+async function ensureAccountsUserColumn(client) {
+  const tableInfo = await client.execute('PRAGMA table_info(accounts)');
+  const hasUserPk = tableInfo.rows.some((col) => String(col.name) === 'user_pk');
+  if (!hasUserPk) {
+    await client.execute(
+      'ALTER TABLE accounts ADD COLUMN user_pk INTEGER REFERENCES users(id) ON DELETE CASCADE'
+    );
+  }
+  await client.execute(
+    'CREATE INDEX IF NOT EXISTS idx_accounts_user_pk ON accounts (user_pk, id ASC)'
+  );
+}
+
+/**
+ * Initialize SQLite/libSQL database, apply schema.sql, and migrate columns if needed.
  * @param {string} [dbPath] - Optional path (':memory:', local file path, or libsql/https URL).
  */
 export async function initDb(dbPath) {
@@ -68,24 +90,7 @@ export async function initDb(dbPath) {
   }
 
   await client.executeMultiple(SCHEMA_SQL);
-
-  const tx = await client.transaction('write');
-  try {
-    const countRes = await tx.execute('SELECT COUNT(*) AS count FROM accounts');
-    const count = Number(countRes.rows[0].count);
-    if (count === 0) {
-      await tx.execute({
-        sql: 'INSERT INTO accounts (name, balance_cents) VALUES (?, 0)',
-        args: ['Main Account'],
-      });
-    }
-    await tx.commit();
-  } catch (err) {
-    await tx.rollback().catch(() => {});
-    throw err;
-  } finally {
-    tx.close();
-  }
+  await ensureAccountsUserColumn(client);
 
   client.storageMode = config.storageMode;
   return client;

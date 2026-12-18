@@ -1,11 +1,20 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
+  clearStoredToken,
   createAccount,
   creditAccount,
   debitAccount,
+  deleteAccount,
+  deleteCurrentUser,
   fetchAccount,
   fetchAccounts,
+  fetchCurrentUser,
   fetchTransactions,
+  getStoredToken,
+  loginUser,
+  logoutUser,
+  registerUser,
+  setStoredToken,
 } from './api.js';
 
 function formatCurrency(amount) {
@@ -20,12 +29,212 @@ function formatDate(isoString) {
   return new Date(isoString).toLocaleString();
 }
 
+function AuthModal({ onAuthenticated }) {
+  const [mode, setMode] = useState('login');
+  const [userId, setUserId] = useState('');
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [authError, setAuthError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+
+  function switchMode(nextMode) {
+    setMode(nextMode);
+    setAuthError('');
+    setPassword('');
+    setConfirmPassword('');
+  }
+
+  async function handleSubmit(e) {
+    e.preventDefault();
+    setAuthError('');
+
+    if (mode === 'register' && password !== confirmPassword) {
+      setAuthError('Passwords do not match.');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const res =
+        mode === 'register'
+          ? await registerUser(userId, password)
+          : await loginUser(userId, password);
+      setStoredToken(res.token);
+      onAuthenticated(res.user);
+    } catch (err) {
+      setAuthError(err.message);
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="auth-modal-title">
+      <div className="modal-card">
+        <h1 id="auth-modal-title" className="modal-title">
+          Account Ledger
+        </h1>
+        <p className="subtitle">Sign in or create a User ID to manage your accounts.</p>
+
+        <div className="auth-tabs" role="tablist">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === 'login'}
+            className={`auth-tab ${mode === 'login' ? 'active' : ''}`}
+            onClick={() => switchMode('login')}
+            disabled={submitting}
+          >
+            Sign In
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === 'register'}
+            className={`auth-tab ${mode === 'register' ? 'active' : ''}`}
+            onClick={() => switchMode('register')}
+            disabled={submitting}
+          >
+            Create User ID
+          </button>
+        </div>
+
+        {authError && (
+          <div className="alert alert-error" role="alert">
+            {authError}
+          </div>
+        )}
+
+        <form onSubmit={handleSubmit}>
+          <div className="field">
+            <label htmlFor="auth-user-id">User ID</label>
+            <input
+              id="auth-user-id"
+              type="text"
+              placeholder="e.g. arbaaz_01"
+              autoComplete="username"
+              value={userId}
+              onChange={(e) => setUserId(e.target.value)}
+              required
+              disabled={submitting}
+            />
+          </div>
+
+          <div className="field">
+            <label htmlFor="auth-password">Password</label>
+            <input
+              id="auth-password"
+              type="password"
+              placeholder="At least 4 characters"
+              autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              required
+              disabled={submitting}
+            />
+          </div>
+
+          {mode === 'register' && (
+            <div className="field">
+              <label htmlFor="auth-confirm-password">Confirm Password</label>
+              <input
+                id="auth-confirm-password"
+                type="password"
+                placeholder="Re-enter password"
+                autoComplete="new-password"
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                required
+                disabled={submitting}
+              />
+            </div>
+          )}
+
+          <button type="submit" className="btn-primary btn-full" disabled={submitting}>
+            {submitting
+              ? 'Please wait...'
+              : mode === 'register'
+                ? 'Create Account & Sign In'
+                : 'Sign In'}
+          </button>
+        </form>
+      </div>
+    </div>
+  );
+}
+
+function DeleteUserModal({ userId, onCancel, onDeleted }) {
+  const [password, setPassword] = useState('');
+  const [deleteError, setDeleteError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+
+  async function handleConfirm(e) {
+    e.preventDefault();
+    setDeleteError('');
+    setSubmitting(true);
+    try {
+      await deleteCurrentUser(password);
+      onDeleted();
+    } catch (err) {
+      setDeleteError(err.message);
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <div className="modal-backdrop modal-overlay" role="dialog" aria-modal="true" aria-labelledby="delete-user-title">
+      <div className="modal-card">
+        <h2 id="delete-user-title" className="modal-title">
+          Delete User ID
+        </h2>
+        <p className="subtitle">
+          This will permanently delete <strong>{userId}</strong> and all of your accounts and transaction history.
+        </p>
+
+        {deleteError && (
+          <div className="alert alert-error" role="alert" style={{ marginTop: 12 }}>
+            {deleteError}
+          </div>
+        )}
+
+        <form onSubmit={handleConfirm} style={{ marginTop: 16 }}>
+          <div className="field">
+            <label htmlFor="delete-user-password">Confirm Password</label>
+            <input
+              id="delete-user-password"
+              type="password"
+              placeholder="Enter your password"
+              autoComplete="current-password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              required
+              disabled={submitting}
+            />
+          </div>
+          <div className="modal-actions">
+            <button type="button" className="btn-secondary" onClick={onCancel} disabled={submitting}>
+              Cancel
+            </button>
+            <button type="submit" className="btn-danger" disabled={submitting}>
+              {submitting ? 'Deleting...' : 'Delete User ID'}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
+
 export default function App() {
+  const [user, setUser] = useState(null);
+  const [authChecking, setAuthChecking] = useState(true);
+
   const [accounts, setAccounts] = useState([]);
   const [selectedAccountId, setSelectedAccountId] = useState(null);
   const [account, setAccount] = useState(null);
   const [transactions, setTransactions] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -37,6 +246,37 @@ export default function App() {
   const [debitDescription, setDebitDescription] = useState('');
 
   const [newAccountName, setNewAccountName] = useState('');
+  const [confirmDeleteAccount, setConfirmDeleteAccount] = useState(false);
+  const [showDeleteUserModal, setShowDeleteUserModal] = useState(false);
+
+  const resetLedgerState = useCallback(() => {
+    setAccounts([]);
+    setSelectedAccountId(null);
+    setAccount(null);
+    setTransactions([]);
+    setError('');
+    setNotice('');
+    setCreditAmount('');
+    setCreditDescription('');
+    setDebitAmount('');
+    setDebitDescription('');
+    setNewAccountName('');
+    setConfirmDeleteAccount(false);
+    setShowDeleteUserModal(false);
+  }, []);
+
+  const handleApiError = useCallback(
+    (err) => {
+      if (err?.status === 401) {
+        clearStoredToken();
+        setUser(null);
+        resetLedgerState();
+        return;
+      }
+      setError(err.message);
+    },
+    [resetLedgerState]
+  );
 
   const loadAccountDetails = useCallback(async (accountId) => {
     if (!accountId) return;
@@ -48,7 +288,7 @@ export default function App() {
     setTransactions(txRes.transactions);
   }, []);
 
-  const loadInitial = useCallback(async () => {
+  const loadUserAccounts = useCallback(async () => {
     setLoading(true);
     setError('');
     try {
@@ -58,27 +298,75 @@ export default function App() {
         const firstId = list[0].id;
         setSelectedAccountId(firstId);
         await loadAccountDetails(firstId);
+      } else {
+        setSelectedAccountId(null);
+        setAccount(null);
+        setTransactions([]);
       }
     } catch (err) {
-      setError(err.message);
+      handleApiError(err);
     } finally {
       setLoading(false);
     }
-  }, [loadAccountDetails]);
+  }, [handleApiError, loadAccountDetails]);
 
   useEffect(() => {
-    loadInitial();
-  }, [loadInitial]);
+    let active = true;
+    async function restoreSession() {
+      const token = getStoredToken();
+      if (!token) {
+        if (active) setAuthChecking(false);
+        return;
+      }
+      try {
+        const { user: currentUser } = await fetchCurrentUser();
+        if (active) {
+          setUser(currentUser);
+        }
+      } catch {
+        clearStoredToken();
+      } finally {
+        if (active) setAuthChecking(false);
+      }
+    }
+    restoreSession();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (user) {
+      loadUserAccounts();
+    }
+  }, [user, loadUserAccounts]);
+
+  function handleAuthenticated(loggedInUser) {
+    resetLedgerState();
+    setUser(loggedInUser);
+  }
+
+  async function handleLogout() {
+    try {
+      await logoutUser();
+    } catch {
+      // Ignore logout network errors and clear local session anyway
+    }
+    clearStoredToken();
+    setUser(null);
+    resetLedgerState();
+  }
 
   async function handleSelectAccount(e) {
     const id = Number(e.target.value);
     setSelectedAccountId(id);
+    setConfirmDeleteAccount(false);
     setError('');
     setNotice('');
     try {
       await loadAccountDetails(id);
     } catch (err) {
-      setError(err.message);
+      handleApiError(err);
     }
   }
 
@@ -100,7 +388,7 @@ export default function App() {
       setNewAccountName('');
       setNotice(`Created account "${created.name}".`);
     } catch (err) {
-      setError(err.message);
+      handleApiError(err);
     } finally {
       setSubmitting(false);
     }
@@ -115,12 +403,13 @@ export default function App() {
     try {
       const res = await creditAccount(selectedAccountId, creditAmount, creditDescription);
       setAccount(res.account);
+      setAccounts((prev) => prev.map((a) => (a.id === res.account.id ? res.account : a)));
       await loadAccountDetails(selectedAccountId);
       setCreditAmount('');
       setCreditDescription('');
       setNotice(`Credited ${formatCurrency(res.transaction.amount)}.`);
     } catch (err) {
-      setError(err.message);
+      handleApiError(err);
     } finally {
       setSubmitting(false);
     }
@@ -135,12 +424,13 @@ export default function App() {
     try {
       const res = await debitAccount(selectedAccountId, debitAmount, debitDescription);
       setAccount(res.account);
+      setAccounts((prev) => prev.map((a) => (a.id === res.account.id ? res.account : a)));
       await loadAccountDetails(selectedAccountId);
       setDebitAmount('');
       setDebitDescription('');
       setNotice(`Debited ${formatCurrency(res.transaction.amount)}.`);
     } catch (err) {
-      setError(err.message);
+      handleApiError(err);
     } finally {
       setSubmitting(false);
     }
@@ -153,15 +443,77 @@ export default function App() {
     try {
       await loadAccountDetails(selectedAccountId);
     } catch (err) {
-      setError(err.message);
+      handleApiError(err);
     }
+  }
+
+  async function handleDeleteSelectedAccount() {
+    if (!selectedAccountId) return;
+    setSubmitting(true);
+    setError('');
+    setNotice('');
+    try {
+      const deleted = await deleteAccount(selectedAccountId);
+      const { accounts: remaining } = await fetchAccounts();
+      setAccounts(remaining);
+      setConfirmDeleteAccount(false);
+      if (remaining.length > 0) {
+        const nextId = remaining[0].id;
+        setSelectedAccountId(nextId);
+        await loadAccountDetails(nextId);
+      } else {
+        setSelectedAccountId(null);
+        setAccount(null);
+        setTransactions([]);
+      }
+      setNotice(`Deleted account "${deleted.name}".`);
+    } catch (err) {
+      handleApiError(err);
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  function handleUserDeleted() {
+    clearStoredToken();
+    setUser(null);
+    resetLedgerState();
+  }
+
+  if (authChecking) {
+    return (
+      <main className="container">
+        <div className="card">Checking session...</div>
+      </main>
+    );
+  }
+
+  if (!user) {
+    return <AuthModal onAuthenticated={handleAuthenticated} />;
   }
 
   return (
     <main className="container">
-      <header className="header">
-        <h1>Account Ledger</h1>
-        <p className="subtitle">Credit, debit, check balance, and inspect transaction history.</p>
+      <header className="header header-row">
+        <div>
+          <h1>Account Ledger</h1>
+          <p className="subtitle">Credit, debit, check balance, and inspect transaction history.</p>
+        </div>
+        <div className="user-bar">
+          <span className="user-pill">
+            Signed in as <strong>{user.userId}</strong>
+          </span>
+          <button type="button" className="btn-secondary" onClick={handleLogout}>
+            Sign Out
+          </button>
+          <button
+            type="button"
+            className="btn-outline-danger"
+            onClick={() => setShowDeleteUserModal(true)}
+          >
+            Delete User ID
+          </button>
+        </div>
       </header>
 
       {error && (
@@ -177,7 +529,7 @@ export default function App() {
 
       <section className="card account-bar">
         <div className="field-group">
-          <label htmlFor="account-select">Account</label>
+          <label htmlFor="account-select">Your Accounts ({accounts.length})</label>
           <select
             id="account-select"
             value={selectedAccountId ?? ''}
@@ -186,7 +538,7 @@ export default function App() {
           >
             {accounts.map((acc) => (
               <option key={acc.id} value={acc.id}>
-                {acc.name} (#{acc.id})
+                {acc.name}
               </option>
             ))}
           </select>
@@ -216,11 +568,52 @@ export default function App() {
           <div className="balance-value" data-testid="account-balance">
             {loading ? 'Loading...' : formatCurrency(account?.balance ?? 0)}
           </div>
-          {account && <div className="muted">Account: {account.name}</div>}
+          {account ? (
+            <div className="muted">Account: {account.name}</div>
+          ) : (
+            <div className="muted">No accounts yet. Add an account above to get started.</div>
+          )}
         </div>
-        <button type="button" className="btn-secondary" onClick={handleRefresh} disabled={loading}>
-          Refresh
-        </button>
+        <div className="balance-actions">
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={handleRefresh}
+            disabled={loading || !account}
+          >
+            Refresh
+          </button>
+          {account && !confirmDeleteAccount && (
+            <button
+              type="button"
+              className="btn-outline-danger"
+              onClick={() => setConfirmDeleteAccount(true)}
+              disabled={submitting || loading}
+            >
+              Delete Account
+            </button>
+          )}
+          {account && confirmDeleteAccount && (
+            <div className="inline-confirm">
+              <button
+                type="button"
+                className="btn-danger"
+                onClick={handleDeleteSelectedAccount}
+                disabled={submitting}
+              >
+                Confirm Delete
+              </button>
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => setConfirmDeleteAccount(false)}
+                disabled={submitting}
+              >
+                Cancel
+              </button>
+            </div>
+          )}
+        </div>
       </section>
 
       <section className="actions-grid">
@@ -327,6 +720,13 @@ export default function App() {
           </div>
         )}
       </section>
+      {showDeleteUserModal && (
+        <DeleteUserModal
+          userId={user.userId}
+          onCancel={() => setShowDeleteUserModal(false)}
+          onDeleted={handleUserDeleted}
+        />
+      )}
     </main>
   );
 }
