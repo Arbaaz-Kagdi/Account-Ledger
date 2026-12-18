@@ -34,14 +34,3 @@ A full-stack account ledger application built with **React** (frontend), **Node.
    ```bash
    npm run build
    ```
-
-## Deploying Live to Vercel
-
-Because Vercel serverless functions have an ephemeral filesystem, configure a hosted **Turso (libSQL)** SQLite database for persistent production storage:
-
-1. Create a free database at [Turso](https://turso.tech) and get your `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN`.
-2. Push this repository to GitHub/GitLab/Bitbucket and import it into Vercel (or deploy with `npx vercel --prod`).
-3. In **Vercel Project Settings → Environment Variables**, add:
-   - `TURSO_DATABASE_URL`
-   - `TURSO_AUTH_TOKEN`
-4. Deploy. Vercel builds the `frontend` (Vite) and `backend` (Express) services and routes `/api/*` to `backend`.
